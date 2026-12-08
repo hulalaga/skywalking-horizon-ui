@@ -160,7 +160,9 @@ jobs:
       - name: Build + push (${{ matrix.arch }})
         run: |
           set -eu
-          docker buildx build \
+          docker buildx build
+            --provenance=false \
+            --sbom=false \
             --platform ${{ matrix.platform }} \
             --file Dockerfile \
             --label "org.opencontainers.image.source=https://github.com/${{ github.repository }}" \
