@@ -75,7 +75,7 @@ name: publish-image
 on:
   push:
     branches:
-      - *
+      - '*'
   # Publishing a GitHub release IS the promotion. `released` fires only for a
   # real publish — never a draft, never a prerelease — and the release is
   # created after the vote passes, so it is the honest signal that a candidate
