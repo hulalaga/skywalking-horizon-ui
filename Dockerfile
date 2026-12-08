@@ -46,7 +46,7 @@ RUN corepack enable && corepack prepare pnpm@10.33.2 --activate
 COPY . .
 
 RUN pnpm install --frozen-lockfile
-RUN pnpm package
+RUN HORIZON_UI_BASE=/prod/skywalking/ pnpm package
 
 # ---- runtime stage: the shipped image — no toolchain, no network ----
 FROM node:24-alpine
@@ -113,3 +113,4 @@ ENV NODE_ENV=production \
 USER horizon
 EXPOSE 8081
 CMD ["node", "server.js"]
+

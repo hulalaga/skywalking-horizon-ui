@@ -75,9 +75,7 @@ name: publish-image
 on:
   push:
     branches:
-      - main
-    tags:
-      - 'v*'
+      - *
   # Publishing a GitHub release IS the promotion. `released` fires only for a
   # real publish — never a draft, never a prerelease — and the release is
   # created after the vote passes, so it is the honest signal that a candidate
@@ -99,7 +97,7 @@ permissions:
 concurrency:
   # Distinct group per resolved tag (manual + push converge on the same
   # ref). Don't cancel in flight — release publishes shouldn't race.
-  group: publish-image-${{ github.event.inputs.tag || github.ref }}
+  group: publish-image-${{ github.ref_name }}
   cancel-in-progress: false
 
 jobs:
@@ -108,7 +106,6 @@ jobs:
   # ── whether the trigger is a push (tag or branch) or a manual
   # ── workflow_dispatch.
   tags:
-    if: github.repository == 'apache/skywalking-horizon-ui'
     name: Compute image tags
     runs-on: ubuntu-latest
     outputs:
@@ -126,127 +123,12 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      - id: resolve
-        env:
-          INPUT_TAG: ${{ github.event.inputs.tag }}
-          RELEASE_TAG: ${{ github.event.release.tag_name }}
-        run: |
-          set -eu
-          # A release names its tag; a dispatch is given one or defaults to the
-          # newest. Both then resolve the COMMIT from the tag rather than
-          # trusting the event's sha, so the image is built from the ref that
-          # was voted on.
-          if [ "${{ github.event_name }}" = "release" ]; then
-            tag="${RELEASE_TAG}"
-            if [ -z "$tag" ]; then
-              echo "::error::release event carried no tag_name"; exit 1
-            fi
-          elif [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-            tag="${INPUT_TAG}"
-            if [ -z "$tag" ]; then
-              tag=$(git tag --list 'v*' --sort=-version:refname | head -1)
-              if [ -z "$tag" ]; then
-                echo "::error::no v* tag exists in the repo"; exit 1
-              fi
-              echo "::notice::No tag provided — defaulting to latest: ${tag}"
-            fi
-          fi
-          if [ "${{ github.event_name }}" = "release" ] || [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-            if ! git rev-parse "${tag}^{commit}" >/dev/null 2>&1; then
-              echo "::error::tag ${tag} does not exist (must be already pushed to the repo)"; exit 1
-            fi
-            sha=$(git rev-parse "${tag}^{commit}")
-            echo "ref=refs/tags/${tag}" >> "$GITHUB_OUTPUT"
-            echo "sha=${sha}" >> "$GITHUB_OUTPUT"
-            echo "tag_name=${tag}" >> "$GITHUB_OUTPUT"
-            echo "is_tag=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "ref=${{ github.ref }}" >> "$GITHUB_OUTPUT"
-            echo "sha=${{ github.sha }}" >> "$GITHUB_OUTPUT"
-            if [ "${{ github.ref_type }}" = "tag" ]; then
-              echo "tag_name=${{ github.ref_name }}" >> "$GITHUB_OUTPUT"
-              echo "is_tag=true" >> "$GITHUB_OUTPUT"
-            else
-              echo "tag_name=" >> "$GITHUB_OUTPUT"
-              echo "is_tag=false" >> "$GITHUB_OUTPUT"
-            fi
-          fi
-
-      - id: tags
-        env:
-          REGISTRY: ghcr.io
-          IMAGE_NAME: ${{ github.repository }}
-          SHA: ${{ steps.resolve.outputs.sha }}
-          IS_TAG: ${{ steps.resolve.outputs.is_tag }}
-          TAG_NAME: ${{ steps.resolve.outputs.tag_name }}
-        run: |
-          set -eu
-          base="${REGISTRY}/${IMAGE_NAME}"
-          # lower-case the image path — GHCR rejects mixed-case names.
-          base="$(echo "$base" | tr '[:upper:]' '[:lower:]')"
-          # `moving` = the SET of canonical/moving tags the manifest
-          # job needs to stitch (one per `imagetools create -t ...`).
-          # Space-separated; consumers split on whitespace.
-          moving="${base}:${SHA}"
-          if [ "${{ github.event_name }}" = "push" ] && [ "${{ github.ref }}" = "refs/heads/main" ]; then
-            moving="${moving} ${base}:main"
-          fi
-          # STABLE TAGS ARE VOTE-GATED. Pushing `v1.2.3` only cuts the release
-          # CANDIDATE — the Apache vote happens afterwards and can fail, so a
-          # tag push publishes the immutable `:<sha>` and nothing else. The
-          # human-facing `:<ver>`, `:<major.minor>` and `:latest` tags are
-          # attached by the PROMOTION run, which rebuilds from the same tag.
-          #
-          # Promotion happens when the GitHub RELEASE is published, since that
-          # is done after the vote passes and cannot be done for a candidate.
-          # A workflow_dispatch does the same thing by hand, for back-filling a
-          # release whose tag pre-dates this workflow and for retrying a
-          # publish that failed.
-          #
-          # `latest` additionally must always name the NEWEST release, so it
-          # is attached only when the promoted tag is the highest v* in the
-          # repo — otherwise promoting a patch on a superseded line (v0.7.1
-          # after v1.0.0) would drag `latest` backwards. `--sort=version:refname`
-          # is git's numeric version sort, so v1.0.10 ranks above v1.0.2.
-          is_highest=false
-          is_promote=false
-          if [ "${IS_TAG}" = "true" ]; then
-            case "${{ github.event_name }}" in
-              release|workflow_dispatch) is_promote=true ;;
-            esac
-          fi
-          if [ "${IS_TAG}" = "true" ] && [ "${is_promote}" != "true" ]; then
-            echo "::notice::${TAG_NAME} tagged — publishing the immutable :<sha> only. Stable tags (:${TAG_NAME#v}, :latest) wait for the release vote; re-run this workflow via workflow_dispatch for ${TAG_NAME} to promote."
-          fi
-          if [ "${is_promote}" = "true" ]; then
-            ver="${TAG_NAME#v}"
-            moving="${moving} ${base}:${ver}"
-            highest="$(git tag --list 'v*' --sort=-version:refname | head -1)"
-            if [ "${TAG_NAME}" = "${highest}" ]; then
-              is_highest=true
-              moving="${moving} ${base}:latest"
-            else
-              echo "::notice::${TAG_NAME} is not the highest tag (${highest}) — leaving :latest where it is"
-            fi
-            mm="${ver%.*}"
-            if [ "${mm}" != "${ver}" ]; then
-              moving="${moving} ${base}:${mm}"
-            fi
-          fi
-          echo "is_highest=${is_highest}" >> "$GITHUB_OUTPUT"
-          echo "is_promote=${is_promote}" >> "$GITHUB_OUTPUT"
-          echo "base=${base}" >> "$GITHUB_OUTPUT"
-          echo "moving=${moving}" >> "$GITHUB_OUTPUT"
-          echo "::notice::Canonical SHA: ${SHA}"
-          echo "::notice::Moving tags: ${moving}"
-
   # ── Per-arch native build. The Dockerfile builds `dist/` from source
   # ── inside the image, so each native runner compiles the correct
   # ── argon2 binding for its arch and pushes `<base>:<sha>-<arch>`. The
   # ── manifest job below stitches the `:<sha>-amd64` + `:<sha>-arm64`
   # ── pair into the canonical tag set.
   build:
-    if: github.repository == 'apache/skywalking-horizon-ui'
     needs: tags
     name: Build ${{ matrix.arch }}
     runs-on: ${{ matrix.runner }}
@@ -265,9 +147,6 @@ jobs:
           - runner: ubuntu-24.04-arm
             platform: linux/arm64
             arch: arm64
-    env:
-      BASE: ${{ needs.tags.outputs.base }}
-      SHA: ${{ needs.tags.outputs.sha }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -281,7 +160,7 @@ jobs:
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
       - name: Log in to GHCR
-        uses: docker/login-action@dbcb813823bdd20940b903addbd779551569679f # v4.6.0
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -294,99 +173,11 @@ jobs:
             --platform ${{ matrix.platform }} \
             --file Dockerfile \
             --label "org.opencontainers.image.source=https://github.com/${{ github.repository }}" \
-            --label "org.opencontainers.image.revision=${SHA}" \
             --label "org.opencontainers.image.title=Apache SkyWalking Horizon UI" \
             --label "org.opencontainers.image.description=Next-generation web UI for Apache SkyWalking." \
             --label "org.opencontainers.image.licenses=Apache-2.0" \
             --cache-from type=gha,scope=${{ matrix.arch }} \
             --cache-to type=gha,mode=max,scope=${{ matrix.arch }} \
-            -t "${BASE}:${SHA}-${{ matrix.arch }}" \
+            -t "ghcr.io/hulalaga/apache/skywalking-horizon-ui:v1.0.0-custom" \
             --push \
             .
-          echo "::notice::Pushed ${BASE}:${SHA}-${{ matrix.arch }}"
-
-  # ── Stitch the per-arch tags into a single OCI manifest list per
-  # ── canonical/moving tag. Pulling any of these tags from any host
-  # ── selects the matching arch automatically.
-  manifest:
-    if: github.repository == 'apache/skywalking-horizon-ui'
-    needs: [tags, build]
-    name: Stitch multi-arch manifest
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    env:
-      BASE: ${{ needs.tags.outputs.base }}
-      MOVING: ${{ needs.tags.outputs.moving }}
-      SHA: ${{ needs.tags.outputs.sha }}
-      IS_TAG: ${{ needs.tags.outputs.is_tag }}
-      TAG_NAME: ${{ needs.tags.outputs.tag_name }}
-    steps:
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
-
-      - name: Log in to GHCR
-        uses: docker/login-action@dbcb813823bdd20940b903addbd779551569679f # v4.6.0
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Create manifest list per moving tag
-        run: |
-          set -eu
-          amd="${BASE}:${SHA}-amd64"
-          arm="${BASE}:${SHA}-arm64"
-          for tag in ${MOVING}; do
-            echo "::group::Stitch ${tag}"
-            docker buildx imagetools create -t "${tag}" "${amd}" "${arm}"
-            docker buildx imagetools inspect "${tag}" | head -40
-            echo "::endgroup::"
-          done
-          echo "::notice::Published multi-arch manifest @sha=${SHA} (amd64+arm64)"
-
-      # ── Mirror to Docker Hub on a PROMOTION run only — a workflow_dispatch
-      # ── for a `v*` tag. A tag PUSH sets is_tag=true but not is_promote, so
-      # ── it publishes `:<sha>` to GHCR and mirrors nothing.
-      #
-      # `apache/skywalking-ui` is shared with booster-ui; Horizon's
-      # release tags are `horizon-<v>` and the `latest` tag (Horizon
-      # owns `latest` on this repo as the newest Horizon release —
-      # booster-ui uses its own dated tags).
-      #
-      # `docker buildx imagetools create` does a manifest-level copy of
-      # the GHCR canonical sha tag (already multi-arch from the loop
-      # above) into the two Docker Hub tags. No rebuild, copies blobs
-      # across registries via the registry-to-registry mount API.
-      - name: Log in to Docker Hub (promoted release only)
-        if: needs.tags.outputs.is_promote == 'true'
-        uses: docker/login-action@dbcb813823bdd20940b903addbd779551569679f # v4.6.0
-        with:
-          username: ${{ secrets.DOCKERHUB_USER }}
-          password: ${{ secrets.DOCKERHUB_TOKEN }}
-
-      - name: Mirror multi-arch manifest to Docker Hub (promoted release only)
-        if: needs.tags.outputs.is_promote == 'true'
-        env:
-          DOCKERHUB_IMAGE: apache/skywalking-ui
-          IS_HIGHEST: ${{ needs.tags.outputs.is_highest }}
-        run: |
-          set -eu
-          ver="${TAG_NAME#v}"
-          src="${BASE}:${SHA}"
-          # Mirror `latest` only for the highest release — same rule as GHCR,
-          # so re-publishing an older line never demotes the Docker Hub tag.
-          latest_arg=""
-          if [ "${IS_HIGHEST}" = "true" ]; then
-            latest_arg="-t ${DOCKERHUB_IMAGE}:latest"
-          else
-            echo "::notice::not the highest release — mirroring horizon-${ver} only, :latest untouched"
-          fi
-          echo "::group::Mirror ${src} → ${DOCKERHUB_IMAGE}:horizon-${ver}${latest_arg:+ + :latest}"
-          # shellcheck disable=SC2086 # latest_arg is an intentional word-split flag pair
-          docker buildx imagetools create \
-            -t "${DOCKERHUB_IMAGE}:horizon-${ver}" \
-            ${latest_arg} \
-            "${src}"
-          docker buildx imagetools inspect "${DOCKERHUB_IMAGE}:horizon-${ver}" | head -40
-          echo "::endgroup::"
-          echo "::notice::Mirrored to ${DOCKERHUB_IMAGE}:horizon-${ver}${latest_arg:+ + :latest}"
