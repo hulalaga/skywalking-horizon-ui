@@ -108,15 +108,6 @@ jobs:
   tags:
     name: Compute image tags
     runs-on: ubuntu-latest
-    outputs:
-      base: ${{ steps.tags.outputs.base }}
-      moving: ${{ steps.tags.outputs.moving }}
-      sha: ${{ steps.resolve.outputs.sha }}
-      ref: ${{ steps.resolve.outputs.ref }}
-      tag_name: ${{ steps.resolve.outputs.tag_name }}
-      is_tag: ${{ steps.resolve.outputs.is_tag }}
-      is_highest: ${{ steps.tags.outputs.is_highest }}
-      is_promote: ${{ steps.tags.outputs.is_promote }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -130,7 +121,7 @@ jobs:
   # ── pair into the canonical tag set.
   build:
     needs: tags
-    name: Build ${{ matrix.arch }}
+    name: Build linux
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     strategy:
