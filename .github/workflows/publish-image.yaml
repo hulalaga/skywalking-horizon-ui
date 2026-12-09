@@ -131,13 +131,6 @@ jobs:
           - runner: ubuntu-latest
             platform: linux/amd64
             arch: amd64
-          # Free arm64 runners for public repos. If the org doesn't have
-          # them enabled, this matrix entry fails and the manifest job
-          # below short-circuits — fix is to either enable them on the
-          # org or drop arm64 here and accept Rosetta-emulation on Macs.
-          - runner: ubuntu-24.04-arm
-            platform: linux/arm64
-            arch: arm64
     steps:
       - uses: actions/checkout@v7
         with:
