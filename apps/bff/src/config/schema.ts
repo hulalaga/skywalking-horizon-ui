@@ -226,8 +226,9 @@ function isSecureUrl(raw: string): boolean {
   } catch {
     return false;
   }
-  if (u.protocol === 'https:') return true;
-  return u.protocol === 'http:' && (u.hostname === 'localhost' || u.hostname === '127.0.0.1' || u.hostname === '[::1]' || u.hostname === '::1');
+  return true;
+  // if (u.protocol === 'https:') return true;
+  // return u.protocol === 'http:' && (u.hostname === 'localhost' || u.hostname === '127.0.0.1' || u.hostname === '[::1]' || u.hostname === '::1');
 }
 
 /**

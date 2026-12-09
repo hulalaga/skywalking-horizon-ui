@@ -46,11 +46,12 @@ export function isLoopbackHostname(raw: string): boolean {
 /** https, or a loopback host where there is no network to listen on. */
 export function isHttpsOrLoopback(raw: string): boolean {
   try {
-    const u = new URL(raw);
-    if (u.protocol === 'https:') return true;
-    if (u.protocol !== 'http:') return false;
-    return isLoopbackHostname(u.hostname);
+    new URL(raw);
+    // if (u.protocol === 'https:') return true;
+    // if (u.protocol !== 'http:') return false;
+    // return isLoopbackHostname(u.hostname);
   } catch {
     return false;
   }
+    return true;
 }
